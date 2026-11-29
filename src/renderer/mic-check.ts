@@ -29,7 +29,13 @@
  */
 
 import { browserBeat, type RendererBeat } from './browser-beat.ts';
-import { buildMicrophoneConstraints, toMediaTrackConstraints } from '../engine/rtc/media-config.ts';
+import {
+  buildMicrophoneConstraints,
+  isMissingDeviceError,
+  systemDefaultMicrophone,
+  toMediaTrackConstraints,
+  type MicrophoneConstraints,
+} from '../engine/rtc/media-config.ts';
 import { createVoiceFilterChain, singleTrackMediaStream } from './voice-filter.ts';
 import type { AnalyserLike, FilterAudioContext, FilterStreamLike, VoiceFilterChain, VoiceProcessOptions } from './voice-filter.ts';
 import type { VoiceFilterId } from '../engine/rtc/voice-filters.ts';
@@ -204,6 +210,26 @@ function describeError(error: unknown): string {
 }
 
 /**
+ * Ouvre le micro du TEST avec les contraintes du registre, et le repli de la session (défaut
+ * du 2026-11-29) : un `deviceId` enregistré qui n'existe plus (micro débranché, identifiant
+ * périmé) faisait échouer le test sur « Requested device not found » sans qu'aucun autre micro
+ * du poste soit essayé — le bouton reprochait au matériel une panne qui n'était qu'un réglage
+ * périmé, alors que la session, elle, savait se replier. Même règle des deux côtés : on rouvre
+ * UNE fois sur le micro du système (règle 2 de `device.ts`, repli + raison) et on le trace.
+ * Refus de permission et matériel occupé ne se replient pas : ils remontent tels quels.
+ */
+async function openMicrophone(port: MicCheckPort, requested: MicrophoneConstraints): Promise<MediaStream> {
+  try {
+    return await port.getUserMedia({ audio: toMediaTrackConstraints(requested) });
+  } catch (error) {
+    const chosen = requested.deviceId;
+    if (chosen === undefined || chosen === '' || !isMissingDeviceError(error)) throw error;
+    console.warn(`[mic-check] micro « ${chosen} » introuvable (${describeError(error)}) : test sur le micro du système`);
+    return await port.getUserMedia({ audio: toMediaTrackConstraints(systemDefaultMicrophone(requested)) });
+  }
+}
+
+/**
  * Lance le test avec les réglages du REGISTRE (`settings.audio`, tels que sauvés). Rappel
  * pendant l'écoute : l'écoute en cours est ARRÊTÉE puis relancée — entendre une voix périmée
  * sans le savoir serait un mensonge de confort.
@@ -226,9 +252,7 @@ export async function startMicCheck(
   const gain = typeof requested.gain === 'number' ? requested.gain : 1;
   const voice = appliedVoiceFilter ?? settings.audio.voiceFilter ?? 'none';
   try {
-    const stream = await port.getUserMedia({
-      audio: toMediaTrackConstraints(requested),
-    });
+    const stream = await openMicrophone(port, requested);
     const context = port.createAudioContext();
     // Resume avant toute fabrication : un contexte SUSPENDU rend un RMS FIGÉ (le piège RMS du repo).
     void context.resume?.();

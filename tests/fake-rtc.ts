@@ -667,6 +667,8 @@ export interface FakeDom {
   fireIceCandidate(peer: FakePeerConnection, candidate: string | null): void
   /** Déclenche `ontrack` (piste distante arrivante) comme Chromium le fait. */
   fireTrack(peer: FakePeerConnection, stream: FakeMediaStream, track: FakeTrack): void
+  /** Programme une panne de `getUserMedia` (`null` = aucune) : voir `gumFailure` ci-dessous. */
+  setGumFailure(failure: ((constraints: Record<string, unknown>, call: number) => Error | null) | null): void
   /** Remet les globals dans l'état d'avant : à appeler en `afterEach`. */
   restore(): void
 }
@@ -708,9 +710,20 @@ export function installFakeDom(): FakeDom {
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   }
 
+  /**
+   * Panne programmable de `getUserMedia` (défaut du 2026-11-29 : micro enregistré introuvable).
+   *
+   * Reçoit les contraintes et le numéro d'appel (1 = premier essai), rend l'erreur à lever ou
+   * `null` pour laisser la capture réussir. Par défaut aucune panne : les tests existants
+   * gardent exactement le comportement d'avant.
+   */
+  let gumFailure: ((constraints: Record<string, unknown>, call: number) => Error | null) | null = null
+
   const fakeMediaDevices = {
     getUserMedia: async (constraints: Record<string, unknown>): Promise<FakeMediaStream> => {
       gumCalls.push(constraints)
+      const failure = gumFailure === null ? null : gumFailure(constraints, gumCalls.length)
+      if (failure !== null) throw failure
       const track = new FakeTrack()
       micTracks.push(track)
       return new FakeMediaStream([track])
@@ -738,6 +751,9 @@ export function installFakeDom(): FakeDom {
     gumCalls,
     peers,
     micTracks,
+    setGumFailure(failure: ((constraints: Record<string, unknown>, call: number) => Error | null) | null): void {
+      gumFailure = failure
+    },
     micTrack(): FakeTrack {
       const track = micTracks[0]
       if (track === undefined) throw new Error('aucune piste micro ouverte (startMicrophone non appelé)')
