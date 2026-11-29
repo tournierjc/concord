@@ -48,9 +48,11 @@ import {
   OPUS_SAMPLE_RATE,
   applyLanReceiverLatency,
   captureProcessingMismatches,
+  isMissingDeviceError,
   lanOnlyConfiguration,
   peerLatencyFromStats,
   summarizeStats,
+  systemDefaultMicrophone,
   toMediaTrackConstraints,
   toProcessingConstraints,
   withOpusSdpParams,
@@ -354,16 +356,46 @@ function rootMeanSquare(samples: Float32Array<ArrayBuffer>): number {
  * 2026-11-02). Enveloppé dans une fonction pour que l'erreur du navigateur soit traduite en
  * message lisible (et pour ne jamais manipuler une variable « peut-être non affectée »
  * après un try/catch).
+ *
+ * REPLI (défaut du 2026-11-29, « La voix n'a pas pu démarrer — getUserMedia audio a échoué :
+ * Requested device not found ») : un `deviceId` enregistré qui n'existe plus (micro débranché,
+ * identifiant périmé) portait la facette en `exact` — la spec lit une chaîne nue comme `exact` —
+ * donc `getUserMedia` levait `NotFoundError` et la voix entière tombait en `unavailable`, sans
+ * qu'aucun autre micro du poste soit essayé. On rouvre une fois sur le micro du SYSTÈME (règle 2
+ * de `device.ts` : repli + raison explicite, jamais un silence) et on le TRACE. Si même ce
+ * repli échoue, l'erreur nomme les deux faits : le micro choisi a disparu, et le système n'a rien
+ * pu ouvrir — c'est cette phrase-là qui s'affiche, pas un code DOM.
  */
-async function requestMicrophone(constraints: MicrophoneConstraints): Promise<MediaStream> {
+async function requestMicrophone(
+  constraints: MicrophoneConstraints,
+  warn: (message: string) => void,
+): Promise<MediaStream> {
+  // `{ ideal }` et non un booléen nu : la spec lit un booléen comme `exact`, et un
+  // micro qui ne peut pas garantir l'exact ferme toute la capture. `gain` n'est pas
+  // une contrainte DOM — il est appliqué par le graphe (voice-filter).
+  const audio: MediaTrackConstraints = toMediaTrackConstraints(constraints)
   try {
-    // `{ ideal }` et non un booléen nu : la spec lit un booléen comme `exact`, et un
-    // micro qui ne peut pas garantir l'exact ferme toute la capture. `gain` n'est pas
-    // une contrainte DOM — il est appliqué par le graphe (voice-filter).
-    const audio: MediaTrackConstraints = toMediaTrackConstraints(constraints)
     return await navigator.mediaDevices.getUserMedia({ audio })
   } catch (error) {
-    throw new Error(`getUserMedia audio a échoué : ${describeError(error)}`)
+    const chosen = constraints.deviceId
+    if (chosen === undefined || chosen === '') {
+      // Rien n'était demandé : le refus vient du POSTE, pas d'un réglage. « Aucun micro » se dit,
+      // sinon la même phrase (« Requested device not found ») ferait passer un poste sans entrée
+      // audio pour une panne de l'application.
+      throw new Error(`getUserMedia audio a échoué : aucun micro trouvé sur ce système (${describeError(error)})`)
+    }
+    if (!isMissingDeviceError(error)) {
+      throw new Error(`getUserMedia audio a échoué : ${describeError(error)}`)
+    }
+    warn(`micro « ${chosen} » introuvable (${describeError(error)}) : repli sur le micro du système`)
+    const fallback: MediaTrackConstraints = toMediaTrackConstraints(systemDefaultMicrophone(constraints))
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: fallback })
+    } catch (fallbackError) {
+      throw new Error(
+        `getUserMedia audio a échoué : le micro « ${chosen} » n'est plus branché, et le micro du système n'a pas pu s'ouvrir : ${describeError(fallbackError)}`,
+      )
+    }
   }
 }
 
@@ -918,7 +950,7 @@ export function createMediaPlane(o: MediaPlaneOptions): MediaPlane {
     if (typeof requested.gain === 'number' && Number.isFinite(requested.gain)) {
       constraints.gain = requested.gain
     }
-    const stream = await requestMicrophone(constraints)
+    const stream = await requestMicrophone(constraints, warn)
     const first = stream.getAudioTracks()[0]
     if (first === undefined) {
       stream.getTracks().forEach((track) => track.stop())
@@ -1120,7 +1152,7 @@ export function createMediaPlane(o: MediaPlaneOptions): MediaPlane {
 
   async function replaceMicrophone(constraints: MicrophoneConstraints): Promise<void> {
     if (captureTrack === null) return
-    const stream = await requestMicrophone(constraints)
+    const stream = await requestMicrophone(constraints, warn)
     const first = stream.getAudioTracks()[0]
     if (first === undefined) {
       stream.getTracks().forEach((track) => track.stop())

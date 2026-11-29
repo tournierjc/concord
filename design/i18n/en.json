@@ -116,6 +116,8 @@
   "settings.audio.inputNone": "No microphone detected",
   "settings.audio.outputNone": "No speaker detected",
   "settings.audio.inputNoneHelp": "Plug in a microphone, then reopen this panel.",
+  "settings.audio.inputMissing": "Saved microphone (not found)",
+  "settings.audio.inputMissingHelp": "The saved microphone is no longer connected: voice falls back to the system microphone until you pick another one.",
   "settings.audio.outputNoneHelp": "Plug in a headset or speaker, then reopen this panel.",
   "settings.audio.level": "Input level",
   "settings.audio.micTest": "Test microphone",

@@ -147,6 +147,19 @@ export function SettingsPanel({ settings, locale, session, lobbyStatus, onChange
   const t = createTranslator(locale);
   const [inputs, setInputs] = useState<DeviceOption[]>([]);
   const [outputs, setOutputs] = useState<DeviceOption[]>([]);
+  /**
+   * Micro enregistré mais ABSENT de la liste réellement branchée (défaut du 2026-11-29).
+   *
+   * Sans cette ligne, un `inputDeviceId` périmé ne correspondait à AUCUNE `<option>` : le
+   * navigateur affichait donc « Par défaut du système » alors que la valeur écrite était un
+   * autre identifiant — l'écran affirmait un réglage qui n'était pas le sien, et la voix
+   * tombait en « Requested device not found ». La valeur enregistrée reste intacte (on ne
+   * réécrit pas un réglage dans le dos de l'utilisateur) : c'est l'affichage qui dit la vérité,
+   * et la capture qui se replie sur le micro du système tant que rien d'autre n'est choisi.
+   */
+  const savedInputId = settings.audio.inputDeviceId;
+  const savedInputGone =
+    savedInputId !== null && inputs.length > 0 && !inputs.some((device) => device.id === savedInputId);
   const [recording, setRecording] = useState(false);
   const captureRef = useRef<HTMLInputElement>(null);
   const [shortcutDraft, setShortcutDraft] = useState<string>(settings.talk.pttAccelerator);
@@ -307,8 +320,17 @@ export function SettingsPanel({ settings, locale, session, lobbyStatus, onChange
                   {deviceLabelOrNone(device.label, t('settings.audio.inputNone'), index)}
                 </option>
               ))}
+              {/* Périphérique enregistré mais absent : il est NOMMÉ, pas remplacé à l'écran. */}
+              {savedInputGone && savedInputId !== null ? (
+                <option value={savedInputId}>{t('settings.audio.inputMissing')}</option>
+              ) : null}
             </select>
             {inputs.length === 0 ? <span className="field__help">{t('settings.audio.inputNoneHelp')}</span> : null}
+            {savedInputGone ? (
+              <span className="field__help" data-audio-input="missing">
+                {t('settings.audio.inputMissingHelp')}
+              </span>
+            ) : null}
           </label>
 
           <label className="field">

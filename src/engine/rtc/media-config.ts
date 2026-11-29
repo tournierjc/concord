@@ -225,6 +225,41 @@ export function toMediaTrackConstraints(constraints: MicrophoneConstraints): Med
 }
 
 /**
+ * Noms d'erreur du navigateur qui disent « le périphérique DEMANDÉ n'existe pas ».
+ *
+ * `NotFoundError` est le nom réel de « Requested device not found » (Chromium : micro
+ * débranché, ou identifiant enregistré devenu périmé) ; `OverconstrainedError` couvre le même
+ * cas quand la facette est lue en `exact`. Ce ne sont PAS les erreurs qui disent « l'utilisateur
+ * a refusé » (`NotAllowedError`) ni « le matériel est pris » (`NotReadableError`) : celles-là ne
+ * se replient pas, elles s'annoncent — un repli silencieux sur ces deux-là ouvrirait un micro
+ * que personne n'a autorisé.
+ */
+export function isMissingDeviceError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if (!('name' in error)) return false
+  const name: unknown = (error as { name?: unknown }).name
+  return name === 'NotFoundError' || name === 'OverconstrainedError'
+}
+
+/**
+ * Les mêmes contraintes SANS la facette périphérique : le micro du système.
+ *
+ * C'est le repli quand le périphérique choisi n'est plus branché (règle 2 de `device.ts` :
+ * se replier sur le défaut, avec une raison explicite). Il se construit ici, facette par
+ * facette, pour qu'un repli ne puisse pas emporter par accident un réglage mort : seul
+ * `deviceId` disparaît.
+ */
+export function systemDefaultMicrophone(constraints: MicrophoneConstraints): MicrophoneConstraints {
+  return {
+    ...(constraints.channelCount === undefined ? {} : { channelCount: constraints.channelCount }),
+    ...(constraints.echoCancellation === undefined ? {} : { echoCancellation: constraints.echoCancellation }),
+    ...(constraints.noiseSuppression === undefined ? {} : { noiseSuppression: constraints.noiseSuppression }),
+    ...(constraints.autoGainControl === undefined ? {} : { autoGainControl: constraints.autoGainControl }),
+    ...(constraints.gain === undefined ? {} : { gain: constraints.gain }),
+  }
+}
+
+/**
  * EC / NS / AGC seuls, pour `track.applyConstraints` en vol (changer de périphérique
  * exige un nouveau `getUserMedia`, pas un `applyConstraints`).
  */
